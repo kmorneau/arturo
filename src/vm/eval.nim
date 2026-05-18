@@ -379,8 +379,61 @@ proc evaluateBlock*(blok: Node, consts: var ValueArray, it: var VBinary, isDicti
         if item.kind == SpecialCall:
             lastOpStore = -1
             case item.op:
-                of opIf:        
-                    optimizeConditional(consts, it, item, withInversion=true)
+                of opIf:
+                    # Detect implicit else-branch: if the next non-newline sibling
+                    # is a constant Block, treat `if cond [then] [else]` as switch.
+                    var elseIdx = i + 1
+                    while elseIdx < nLen and blok.children[elseIdx].kind == NewlineNode:
+                        elseIdx += 1
+
+                    let hasElse = elseIdx < nLen and
+                                  blok.children[elseIdx].kind == ConstantValue and
+                                  blok.children[elseIdx].value.kind == Block
+
+                    if hasElse:
+                        let cleanedCh  = cleanChildren(item)
+                        let condNode   = cleanedCh[0]
+                        let thenNode   = cleanedCh[1]
+                        let elseNode   = blok.children[elseIdx]
+
+                        if thenNode.kind == ConstantValue and thenNode.value.kind == Block:
+                            # Compile both branches
+                            let (thenAst, _) = generateAst(thenNode.value, reuseArities=true)
+                            var thenIt: VBinary
+                            evaluateBlock(thenAst, consts, thenIt)
+
+                            let (elseAst, _) = generateAst(elseNode.value, reuseArities=true)
+                            var elseIt: VBinary
+                            evaluateBlock(elseAst, consts, elseIt)
+
+                            # Emit the condition expression inline
+                            evaluateBlock(Node(kind:RootNode, children: @[condNode]), consts, it)
+
+                            # Conditional jump past then-block + unconditional goto
+                            let gotoSize     = if elseIt.len > 255: 3 else: 2
+                            let jumpDistance = thenIt.len + gotoSize
+                            let (newOp, replaceOp) = getOperand(condNode, inverted=true)
+                            if replaceOp:
+                                it.addReplaceOpWithIndex(newOp, jumpDistance)
+                            else:
+                                it.addOpWithNumber(newOp, jumpDistance, hasShortcut=false)
+
+                            # then-block
+                            it.add(thenIt)
+
+                            # Unconditional jump past else-block
+                            it.addOpWithNumber(opGoto, elseIt.len, hasShortcut=false)
+
+                            # else-block
+                            it.add(elseIt)
+
+                            i = elseIdx     # consume the else node (loop will i += 1)
+                            alreadyProcessed = true
+                        else:
+                            optimizeConditional(consts, it, item, withInversion=true)
+                    else:
+                        optimizeConditional(consts, it, item, withInversion=true)
+
                     when defined(PROFILER):
                         if alreadyProcessed:
                             hookOptimProfiler("opIf")

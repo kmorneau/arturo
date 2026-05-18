@@ -2243,9 +2243,13 @@ proc defineModule*(moduleName: string) =
             split "hello"                 ; => [`h` `e` `l` `l` `o`]
             ..........
             split.words "hello world"     ; => ["hello" "world"]
+            split.by: " " "hello world"   ; => ["hello" "world"]
             split.by: "," "hello,world"   ; => ["hello" "world"]
             split.lines "hello\nworld"    ; => ["hello" "world"]
             split.path "/usr/bin"         ; => ["usr" "bin"]
+            ..........
+            ; NOTE: split takes exactly one positional argument.
+            ; To split by a separator, use split.by: or split.words/split.lines.
 
             ; windows only:
             split.path "\\usr\\bin"       ; => ["usr" "bin"]
